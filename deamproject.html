@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Water Level & Motor Control</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: #0f172a; color: #f8fafc; display: flex; justify-content: center; align-items: center; min-height: 100vh; padding: 20px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 16px; padding: 28px; width: 100%; max-width: 420px; box-shadow: 0 20px 35px rgba(0,0,0,0.4); }
+    h1 { font-size: 1.4rem; text-align: center; margin-bottom: 6px; }
+    .subtitle { text-align: center; color: #94a3b8; font-size: 0.85rem; margin-bottom: 20px; }
+    .banner { padding: 14px; border-radius: 10px; text-align: center; font-weight: 700; font-size: 1rem; margin-bottom: 20px; transition: 0.3s; }
+    .banner.normal { background: #064e3b; color: #6ee7b7; border: 1px solid #059669; }
+    .banner.low { background: #1e3a8a; color: #93c5fd; border: 1px solid #2563eb; }
+    .banner.full { background: #7f1d1d; color: #fca5a5; border: 1px solid #dc2626; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 22px; }
+    .stat { background: #0f172a; padding: 14px; border-radius: 10px; text-align: center; border: 1px solid #334155; }
+    .stat-label { font-size: 0.78rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; }
+    .stat-val { font-size: 1.25rem; font-weight: 700; margin-top: 4px; }
+    .controls { display: flex; flex-direction: column; gap: 10px; }
+    button { padding: 14px; border: none; border-radius: 10px; font-size: 1rem; font-weight: 600; cursor: pointer; color: #fff; transition: 0.2s; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-on { background: #16a34a; }
+    .btn-on:hover:not(:disabled) { background: #15803d; }
+    .btn-off { background: #dc2626; }
+    .btn-off:hover:not(:disabled) { background: #b91c1c; }
+    .btn-auto { background: #2563eb; }
+    .btn-auto:hover:not(:disabled) { background: #1d4ed8; }
+    .active-ring { outline: 3px solid #f8fafc; outline-offset: 2px; }
+    .footer { text-align: center; font-size: 0.78rem; color: #64748b; margin-top: 18px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Smart Water Tank Controller</h1>
+    <p class="subtitle">SR Latch + Manual Override Cloud Dashboard</p>
+
+    <div id="statusBanner" class="banner normal">Connecting to tank sensors...</div>
+
+    <div class="grid">
+      <div class="stat">
+        <div class="stat-label">Bottom Float (L)</div>
+        <div id="valL" class="stat-val">--</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Top Float (F)</div>
+        <div id="valF" class="stat-val">--</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Motor State</div>
+        <div id="valMotor" class="stat-val">--</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Active Mode</div>
+        <div id="valMode" class="stat-val">--</div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button id="btnOn" class="btn-on" onclick="setMode('MANUAL_ON')">Manual Motor ON</button>
+      <button id="btnOff" class="btn-off" onclick="setMode('MANUAL_OFF')">Manual Motor OFF</button>
+      <button id="btnAuto" class="btn-auto" onclick="setMode('AUTO')">Auto Mode (SR Latch)</button>
+    </div>
+
+    <div class="footer">Auto-cutoff active when L = 1 &amp; F = 1</div>
+  </div>
+
+  <script>
+    // Replace with your Firebase Realtime Database URL (no trailing slash)
+    const FIREBASE_URL = "https://deam-4dfc5-default-rtdb.asia-southeast1.firebasedatabase.app";
+
+    async function setMode(mode) {
+      await fetch(`${FIREBASE_URL}/control/mode.json`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(mode)
+      });
+      refreshDashboard();
+    }
+
+    async function refreshDashboard() {
+      try {
+        const [statusRes, modeRes] = await Promise.all([
+          fetch(`${FIREBASE_URL}/status.json`),
+          fetch(`${FIREBASE_URL}/control/mode.json`)
+        ]);
+        const status = await statusRes.json();
+        const mode = (await modeRes.json()) || "AUTO";
+
+        if (!status) return;
+
+        const isFull = Boolean(status.L && status.F);
+
+        document.getElementById("valL").textContent = status.L ? "1 (UP)" : "0 (DOWN)";
+        document.getElementById("valF").textContent = status.F ? "1 (UP)" : "0 (DOWN)";
+        document.getElementById("valMotor").textContent = status.motorOn ? "ON" : "OFF";
+        document.getElementById("valMode").textContent = mode.replace("_", " ");
+
+        const banner = document.getElementById("statusBanner");
+        const btnOn = document.getElementById("btnOn");
+
+        if (isFull) {
+          banner.className = "banner full";
+          banner.textContent = "Tank is Full — Motor Locked OFF";
+          btnOn.disabled = true; // Prevent manual ON when both floats are up
+        } else if (!status.L && !status.F) {
+          banner.className = "banner low";
+          banner.textContent = "Water Level Low — Ready / Filling";
+          btnOn.disabled = false;
+        } else {
+          banner.className = "banner normal";
+          banner.textContent = status.motorOn ? "Motor Running — Tank Filling" : "Tank Normal — Motor Standby";
+          btnOn.disabled = false;
+        }
+
+        document.getElementById("btnOn").classList.toggle("active-ring", mode === "MANUAL_ON");
+        document.getElementById("btnOff").classList.toggle("active-ring", mode === "MANUAL_OFF");
+        document.getElementById("btnAuto").classList.toggle("active-ring", mode === "AUTO");
+      } catch (err) {
+        console.error("Sync error:", err);
+      }
+    }
+
+    setInterval(refreshDashboard, 1200);
+    refreshDashboard();
+  </script>
+</body>
+</html>
